@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
 import { describe, expect, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../../shared/utils'
@@ -771,5 +773,31 @@ describe('the generation of a pull', () => {
       await environment.bundledDev!.renderPatch('s=0&n=1')
       expect(bundled.enginePulls().map(String)).toStrictEqual(['s=0&n=1'])
     })
+  })
+})
+
+describe('build errors', () => {
+  const source = (value: number) =>
+    `export const value = ${value}\n` +
+    `export const errors = []\n` +
+    `import.meta.hot.on('vite:error', (payload) => errors.push(payload))\n`
+
+  it.override('files', { 'main.js': source(1) })
+
+  it('reports a syntax error to the runner and keeps the server running', async ({
+    runner,
+    root,
+    bundled,
+  }) => {
+    const mod = await runner.import('/main.js')
+    expect(mod.value).toBe(1)
+
+    fs.writeFileSync(path.join(root, 'main.js'), 'export const value = {{\n')
+    await vi.waitUntil(() => mod.errors.length > 0)
+    expect(mod.errors[0].err.message).toContain('PARSE_ERROR')
+
+    const rebuilt = bundled.nextOutput()
+    fs.writeFileSync(path.join(root, 'main.js'), source(2))
+    expect(await rebuilt).toBeUndefined()
   })
 })
